@@ -1,0 +1,30 @@
+{
+  "id": "world-map",
+  "name": "World Map",
+  "tagline": "Trading venues, shipping, chokepoints, ports, energy, and local map layers",
+  "description": "Interactive world map with exchange hours and live/daily geospatial layers: vessels, shipping chokepoints, ports, pipelines, oil and gas fields, LNG terminals, airports, and plugin-registered local layers.",
+  "categories": [
+    "markets",
+    "data"
+  ],
+  "targets": [
+    "cli",
+    "tui",
+    "desktop",
+    "web"
+  ],
+  "hosts": [],
+  "contributes": {
+    "panes": [
+      "world-venue-map"
+    ],
+    "shortcuts": [
+      {
+        "code": "MAP",
+        "name": "World Map",
+        "description": "Trading venues with market hours plus vessels, chokepoints, ports, energy, airports, and local facility layers."
+      }
+    ]
+  },
+  "minGloom": "0.20.26"
+}
