@@ -43,7 +43,7 @@ import {
   usePluginPaneState,
   useThemeColors,
 } from "gloomberb/react";
-import { relativeLuminance } from "gloomberb/theme";
+import { priceColor, relativeLuminance } from "gloomberb/theme";
 import type { PaneProps } from "gloomberb/types/plugin";
 import { Box, Text, TextAttributes, useUiCapabilities, type ScrollBoxRenderable } from "gloomberb/ui";
 import { displayWidth, formatShortDate, truncateWithEllipsis } from "gloomberb/utils";
@@ -437,7 +437,7 @@ export function LayeredMapView({ focused, width, height, layers, tokens, plain =
     const { text, value } = entityCellText(row, column.geo!, nowRef.current);
     if (column.geo?.key === "label") return { text, value, color: colors.textBright };
     if (column.geo && isChangeColumn(column.geo) && typeof value === "number") {
-      return { text, value, color: value > 0 ? colors.positive : value < 0 ? colors.negative : colors.text };
+      return { text, value, color: value > 0 || value < 0 ? priceColor(value, colors) : colors.text };
     }
     return { text, value, color: column.align === "right" ? colors.text : colors.textDim };
   }, [colors, openTicker]);
