@@ -6,7 +6,7 @@
  */
 import { getGeoEntities, loadGeoCatalog, type GeoColumn, type GeoEntitiesPayload, type GeoLayerInfo, type GeoRequest } from "gloomberb/map";
 import type { HeadlessPaneColumn, HeadlessPaneContext, HeadlessPaneDefinition, HeadlessPaneFreshness, HeadlessPaneRow, HeadlessRowsResult } from "gloomberb/types/plugin";
-import { enumOption, formatUtcDayTime, MISSING_VALUE } from "gloomberb/utils";
+import { formatUtcDayTime, MISSING_VALUE } from "gloomberb/utils";
 import { activeLayerTokens, columnValue, formatGeoValue, isChangeColumn, layerCoverageNote, parseLayerTokens, parseMapPreset, plainGeoValue, resolveActiveLayers, tickerLinkKey } from "./layers";
 import { formatVenueCountdown, formatVenueLocalTime, VENUE_COLUMN_IDS, venueRemainingSeconds, venueSession, type VenueSort } from "./model";
 import { mapHomeArea, mapPlaceBbox, nearestPlaces, resolveMapPlace, venueList, type MapStart } from "./place";
@@ -206,11 +206,16 @@ export const mapHeadless = {
   options: [
     { key: "layer", aliases: ["layers"], settingKey: "layers", description: "Layer id or group to list, such as vessels or energy.", type: "string" },
     { key: "query", shot: REPORT_FILTER, aliases: ["q", "search"], description: "Filter by name or any field.", type: "string" },
-    enumOption("sort", VENUE_COLUMN_IDS, {
-      shot: REPORT_SORT, description: "MAP venues column. Status lists closed venues first, soonest opening first.",
-      example: "venues --sort status",
-    }),
-    enumOption("order", ["asc", "desc"], { shot: REPORT_SORT, description: "Direction for --sort (default asc)." }),
+    {
+      key: "sort", type: "enum", shot: REPORT_SORT,
+      values: [{ value: "status" }, { value: "mic" }, { value: "name", aliases: ["venue"] }, { value: "time", aliases: ["local"] }],
+      description: "MAP venues column. Status lists closed venues first, soonest opening first.",
+      example: "venues --sort status", exampleWithoutArgument: true,
+    },
+    {
+      key: "order", type: "enum", shot: REPORT_SORT, values: [{ value: "asc" }, { value: "desc" }],
+      description: "Direction for --sort (default asc).",
+    },
     { key: "limit", shot: REPORT_ROWS, description: "Rows to return.", type: "integer", defaultValue: 100, minimum: 1, maximum: 500 },
   ],
   discovery: {
