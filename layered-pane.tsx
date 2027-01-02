@@ -54,6 +54,7 @@ import { entityCellText, entityColumns, TICKER_COLUMN_ID, type EntityColumn } fr
 import type { GeoLayerState } from "./feed";
 import { geoLayerColor, type GeoMapLayer, type GeoMapOverlay, type GeoMapSelection } from "./geo-draw";
 import { WORLD_VENUE_MAP_PANE_ID } from "./ids";
+import { useMapTableSort } from "./table-sort";
 import { useMapSplitLayout } from "./split-layout";
 import {
   entityOpenZoom,
@@ -425,6 +426,14 @@ export function LayeredMapView({ focused, width, height, layers, tokens, plain =
 
   const layerColumns = pages.pages[0]?.columns?.length ? pages.pages[0].columns : tableLayer.columns;
   const columns = useMemo(() => entityColumns(layerColumns, listWidth), [layerColumns, listWidth]);
+  const tableFocused = focused && !searchFocused && !mapKeys.active;
+  const sortProps = useMapTableSort(
+    tableFocused && tableReadable && !detailOpen,
+    columns.filter((column) => column.id !== TICKER_COLUMN_ID).map((column) => column.id),
+    { columnId: sort.key, direction: sort.dir },
+    (next) => setSorts((current) => ({ ...current, [tableLayer.id]: { key: next.columnId, dir: next.direction } })),
+    (id) => layerColumns.find((column) => column.key === id)?.align === "right" ? "desc" : "asc",
+  );
   const nowRef = useRef(now);
   nowRef.current = now;
   const renderCell = useCallback((row: GeoEntityRow, column: EntityColumn): DataTableCell => {
@@ -511,7 +520,7 @@ export function LayeredMapView({ focused, width, height, layers, tokens, plain =
 
   const table = (
     <DataTableStackView<GeoEntityRow, EntityColumn>
-      focused={focused && !searchFocused && !mapKeys.active}
+      focused={tableFocused}
       onTableMouseDown={mapKeys.release}
       selection={{
         kind: "id",
@@ -532,19 +541,7 @@ export function LayeredMapView({ focused, width, height, layers, tokens, plain =
       getItemKey={(row) => row.id}
       renderCell={renderCell}
       selectedTextOverridesCellColor
-      sortColumnId={sort.key}
-      sortDirection={sort.dir}
-      isColumnSortable={(column) => column.id !== TICKER_COLUMN_ID}
-      onHeaderClick={(columnId) => {
-        if (columnId === TICKER_COLUMN_ID) return;
-        setSorts((current) => {
-          const previous = current[tableLayer.id] ?? NO_SORT;
-          const next: SortState = previous.key === columnId
-            ? { key: columnId, dir: previous.dir === "asc" ? "desc" : "asc" }
-            : { key: columnId, dir: layerColumns.find((column) => column.key === columnId)?.align === "right" ? "desc" : "asc" };
-          return { ...current, [tableLayer.id]: next };
-        });
-      }}
+      {...sortProps}
       scrollRef={scrollRef}
       onBodyScrollActivity={onScroll}
       resetScrollKey={`${tableLayer.id}:${query}:${sort.key}:${sort.dir}`}

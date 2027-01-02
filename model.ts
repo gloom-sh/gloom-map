@@ -1,5 +1,5 @@
-import type { CloudWorldVenuePayload, WorldVenueSession } from "gloomberb/map";
-import { clamp } from "gloomberb/utils";
+import type { CloudWorldVenueMapPayload, CloudWorldVenuePayload, WorldVenueSession } from "gloomberb/map";
+import { clamp, compareSortValues, zonedDateTimeParts, type SortPreference } from "gloomberb/utils";
 
 export interface WorldMapPoint {
   x: number;
@@ -247,23 +247,68 @@ export function clusterWorldVenues(
   });
 }
 
+export const VENUE_COLUMN_IDS = ["status", "mic", "name", "time"] as const;
+export type VenueColumnId = typeof VENUE_COLUMN_IDS[number];
+export type VenueSort = SortPreference<VenueColumnId>;
+export const DEFAULT_VENUE_SORT: VenueSort = { columnId: null, direction: "asc" };
+
+function nextChangeSeconds(venue: CloudWorldVenuePayload) {
+  return venue.isOpen ? venue.timeToCloseSeconds : venue.timeToOpenSeconds;
+}
+
+/** Ask the calendar again at the first session boundary, even if refreshAt is later. */
+export function venueRefreshDelay(data: CloudWorldVenueMapPayload, now: number): number {
+  let delay = Math.max(30_000, Math.min(15 * 60_000, data.refreshAt - now));
+  for (const venue of data.venues) {
+    const seconds = nextChangeSeconds(venue);
+    if (seconds == null) continue;
+    const remaining = data.checkedAt + seconds * 1_000 - now;
+    // A stale response must not start a tight refresh loop.
+    delay = Math.min(delay, remaining > 0 ? remaining : 30_000);
+  }
+  return delay;
+}
+
 export function filterWorldVenues(
   venues: readonly CloudWorldVenuePayload[],
   query: string,
+  sort: VenueSort = DEFAULT_VENUE_SORT,
+  now = Date.now(),
 ): CloudWorldVenuePayload[] {
   const normalized = query.trim().toLocaleLowerCase();
-  return venues
-    .filter((venue) => !normalized || [
-      venue.mic,
-      venue.name,
-      venue.title,
-      venue.city,
-      venue.country,
-      venue.countryCode,
-    ].some((value) => value.toLocaleLowerCase().includes(normalized)))
-    .sort((left, right) => Number(right.isOpen) - Number(left.isOpen)
-      || left.name.localeCompare(right.name)
-      || left.mic.localeCompare(right.mic));
+  const rows = venues.filter((venue) => !normalized || [
+    venue.mic,
+    venue.name,
+    venue.title,
+    venue.city,
+    venue.country,
+    venue.countryCode,
+  ].some((value) => value.toLocaleLowerCase().includes(normalized)));
+
+  // Use the full wall date across midnight and the date line. Read each zone once.
+  const clocks = new Map<string, number>();
+  if (sort.columnId === "time") {
+    for (const { timezone } of rows) {
+      if (clocks.has(timezone)) continue;
+      const { year, month, day, hour, minute } = zonedDateTimeParts(now, timezone);
+      clocks.set(timezone, Date.UTC(year, month - 1, day, hour, minute));
+    }
+  }
+  const compare = (left: CloudWorldVenuePayload, right: CloudWorldVenuePayload) => {
+    switch (sort.columnId) {
+      case "status":
+        // All countdowns share checkedAt. Reversing the groups never reverses the queue within one.
+        return compareSortValues(Number(left.isOpen), Number(right.isOpen), sort.direction)
+          || compareSortValues(nextChangeSeconds(left), nextChangeSeconds(right), "asc");
+      case "mic": return compareSortValues(left.mic, right.mic, sort.direction);
+      case "name": return compareSortValues(left.title, right.title, sort.direction);
+      case "time": return compareSortValues(clocks.get(left.timezone), clocks.get(right.timezone), sort.direction);
+      case null: return Number(right.isOpen) - Number(left.isOpen);
+    }
+  };
+  return rows.sort((left, right) => compare(left, right)
+    || left.name.localeCompare(right.name)
+    || left.mic.localeCompare(right.mic));
 }
 
 export function closestWorldVenueCluster(
@@ -310,7 +355,7 @@ export function venueRemainingSeconds(
   checkedAt: number,
   now: number,
 ): number | null {
-  const source = venue.isOpen ? venue.timeToCloseSeconds : venue.timeToOpenSeconds;
+  const source = nextChangeSeconds(venue);
   if (source == null) return null;
   return Math.max(0, source - Math.floor((now - checkedAt) / 1_000));
 }
