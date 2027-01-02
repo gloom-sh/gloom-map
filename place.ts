@@ -2,7 +2,7 @@ import { getGeoEntities, loadGeoCatalog, type CloudWorldVenuePayload, type GeoBb
 import type { AppConfig, PaneInstanceConfig } from "gloomberb/types/config";
 import { logFailure } from "gloomberb/utils";
 import { HOME_AREA_SETTING_KEY } from "./layers";
-import { savedWorldMapViewport } from "./model";
+import { filterWorldVenues, savedWorldMapViewport, type VenueSort } from "./model";
 
 export interface MapPlace {
   label: string;
@@ -105,6 +105,18 @@ export function initialMapFocus(place: MapPlace | null, savedViewport: unknown, 
   return place && !savedWorldMapViewport(savedViewport)
     ? { key: "initial-place", ...place, initial: true, ...(transient ? { transient: true } : {}) }
     : null;
+}
+
+/** A chosen column takes precedence over proximity until the sort is cleared. */
+export function venueList(
+  venues: readonly CloudWorldVenuePayload[],
+  query: string,
+  place: MapPlace | null,
+  sort: VenueSort,
+  now: number,
+): CloudWorldVenuePayload[] {
+  const rows = filterWorldVenues(venues, query, sort, now);
+  return sort.columnId || !place ? rows : nearestPlaces(rows, place, (venue) => venue);
 }
 
 export function nearestPlaces<Row>(rows: readonly Row[], place: MapPlace | null, point: (row: Row) => { longitude: number; latitude: number }): Row[] {

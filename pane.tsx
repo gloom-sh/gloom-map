@@ -28,23 +28,24 @@ import { WORLD_VENUE_MAP_PANE_ID } from "./ids";
 import { LayeredMapView } from "./layered-pane";
 import { activeLayerTokens, isPlainMap, LAYERS_SETTING_KEY, resolveActiveLayers, VENUES_SETTING_KEY } from "./layers";
 import { useMapKeyboard, WorldVenueMap } from "./map";
-import { filterWorldVenues, formatVenueLocalTime } from "./model";
+import { DEFAULT_VENUE_SORT, formatVenueLocalTime, venueRefreshDelay, type VenueColumnId, type VenueSort } from "./model";
+import { useMapTableSort } from "./table-sort";
 import { useMapSplitLayout } from "./split-layout";
 import { useGeoCatalog } from "./use-geo";
 import { SelectedVenueHeader, venueHeaderLines } from "./venue-header";
-import { initialMapFocus, mapHomeArea, nearestPlaces, resolveMapPlace, type MapStart } from "./place";
+import { initialMapFocus, mapHomeArea, resolveMapPlace, venueList, type MapStart } from "./place";
 import { useWorldMapEvidence } from "./evidence";
 
 export { WORLD_VENUE_MAP_PANE_ID } from "./ids";
 
-type VenueColumnId = "status" | "mic" | "name" | "time";
 type VenueColumn = DataTableColumn & { id: VenueColumnId };
 
 function venueColumns(width: number): VenueColumn[] {
-  const timeWidth = width >= 34 ? 6 : 0;
-  const fixed = 1 + 6 + timeWidth;
+  const timeWidth = width >= 34 ? 7 : 0;
+  const fixed = 3 + 6 + timeWidth;
   return [
-    { id: "status", label: "", width: 1, align: "left" },
+    // The menu needs a label. A blank display label leaves the header for the sort marker.
+    { id: "status", label: "Status", displayLabel: " ", title: "Status", width: 3, align: "left" },
     { id: "mic", label: "MIC", width: 6, align: "left" },
     { id: "name", label: "VENUE", width: Math.max(10, width - fixed - 6), flexGrow: 1, align: "left" },
     ...(timeWidth ? [{ id: "time" as const, label: "LOCAL", width: timeWidth, align: "left" as const }] : []),
@@ -102,23 +103,26 @@ function VenueMapView({ focused, width, height, start }: PaneProps & { start: Ma
   const [query, setQuery] = useState("");
   const { active: searchFocused, focus: focusSearch, searchProps } = useQueryBarSearch();
   const mapKeys = useMapKeyboard(searchFocused);
+  const [sort, setSort] = usePluginPaneState<VenueSort>("map:venueSort", DEFAULT_VENUE_SORT);
   const [selectedMic, setSelectedMic] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
-    if (!data) return;
-    const delay = Math.max(30_000, Math.min(15 * 60_000, data.refreshAt - Date.now()));
+    if (!data || loading) return;
+    const delay = venueRefreshDelay(data, Date.now());
     const timer = setTimeout(() => load(), delay);
     return () => clearTimeout(timer);
-  }, [data, load]);
+  }, [data, load, loading]);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1_000);
     return () => clearInterval(timer);
   }, []);
 
-  const venues = useMemo(() => nearestPlaces(filterWorldVenues(data?.venues ?? [], query), start.place,
-    (venue) => venue), [data?.venues, query, start.place]);
+  // Only local clocks can change order between calendar refreshes (e.g. at a DST boundary).
+  const clockMinute = sort.columnId === "time" ? Math.floor(now / 60_000) : 0;
+  const venues = useMemo(() => venueList(data?.venues ?? [], query, start.place, sort, clockMinute * 60_000),
+    [data?.venues, query, start.place, sort, clockMinute]);
   useWorldMapEvidence([], [], venues.length, loading);
   useEffect(() => {
     if (selectedMic && venues.some((venue) => venue.mic === selectedMic)) return;
@@ -167,6 +171,9 @@ function VenueMapView({ focused, width, height, start }: PaneProps & { start: Ma
   const mapHeight = Math.max(2, mapSectionHeight - Math.max(2, 1 + headerLines.length));
   const columns = useMemo(() => venueColumns(listWidth), [listWidth]);
 
+  const tableFocused = focused && !searchFocused && !mapKeys.active;
+  const sortProps = useMapTableSort(tableFocused && searchable, columns.map((column) => column.id), sort, setSort);
+
   const renderCell = useCallback((
     venue: CloudWorldVenuePayload,
     column: VenueColumn,
@@ -204,7 +211,7 @@ function VenueMapView({ focused, width, height, start }: PaneProps & { start: Ma
 
   const table = (
     <DataTableView<CloudWorldVenuePayload, VenueColumn>
-      focused={focused && !searchFocused && !mapKeys.active}
+      focused={tableFocused}
       onTableMouseDown={mapKeys.release}
       selection={{
         kind: "id",
@@ -217,8 +224,8 @@ function VenueMapView({ focused, width, height, start }: PaneProps & { start: Ma
       rootBefore={sidebarHeader}
       columns={columns}
       items={venues}
-      sortColumnId={null}
-      sortDirection="asc"
+      {...sortProps}
+      resetScrollKey={`${query}:${sort.columnId}:${sort.direction}`}
       getItemKey={(venue) => venue.mic}
       renderCell={renderCell}
       selectedTextOverridesCellColor
