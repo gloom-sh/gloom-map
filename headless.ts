@@ -6,14 +6,15 @@
  */
 import { getGeoEntities, loadGeoCatalog, type GeoColumn, type GeoEntitiesPayload, type GeoLayerInfo, type GeoRequest } from "gloomberb/map";
 import type { HeadlessPaneColumn, HeadlessPaneContext, HeadlessPaneDefinition, HeadlessPaneFreshness, HeadlessPaneRow, HeadlessRowsResult } from "gloomberb/types/plugin";
-import { formatUtcDayTime, MISSING_VALUE } from "gloomberb/utils";
+import { enumOption, formatUtcDayTime, MISSING_VALUE } from "gloomberb/utils";
 import { activeLayerTokens, columnValue, formatGeoValue, isChangeColumn, layerCoverageNote, parseLayerTokens, parseMapPreset, plainGeoValue, resolveActiveLayers, tickerLinkKey } from "./layers";
-import { filterWorldVenues, formatVenueCountdown, formatVenueLocalTime, venueRemainingSeconds, venueSession } from "./model";
-import { mapHomeArea, mapPlaceBbox, nearestPlaces, resolveMapPlace, type MapStart } from "./place";
+import { formatVenueCountdown, formatVenueLocalTime, VENUE_COLUMN_IDS, venueRemainingSeconds, venueSession, type VenueSort } from "./model";
+import { mapHomeArea, mapPlaceBbox, nearestPlaces, resolveMapPlace, venueList, type MapStart } from "./place";
 import { nextVenueExceptions } from "./venue-exceptions";
 
 const REFERENCE_DATA: HeadlessPaneFreshness = { status: "not-a-feed", basis: "reference data", oldest: null };
 const REPORT_ROWS = { reportOnly: "sets how many rows the text report prints" };
+const REPORT_SORT = { reportOnly: "orders the venue rows in the text report" };
 const REPORT_FILTER = { reportOnly: "filters the text report, and the pane opens unfiltered" };
 
 /**
@@ -72,13 +73,19 @@ function pageCutNote(shown: number, total: number | null | undefined, limit: num
   return [`first ${shown} of ${total} rows (--limit ${limit})`];
 }
 
-/** The venues nearest the place first; `--limit` keeps the first of them, and says how many there were. */
-async function venueRows(context: HeadlessPaneContext, query: string, start: MapStart, limit: number | undefined): Promise<HeadlessRowsResult> {
+/** Apply the same filter and order as the pane before taking the requested page. */
+async function venueRows(
+  context: HeadlessPaneContext,
+  query: string,
+  start: MapStart,
+  limit: number | undefined,
+  sort: VenueSort,
+): Promise<HeadlessRowsResult> {
   const response = await context.apiClient.getCloudWorldVenues();
   if (!response.data) throw new Error(response.reasonCode ?? "World venue data unavailable");
   const now = Date.now();
   const { checkedAt } = response.data;
-  const venues = nearestPlaces(filterWorldVenues(response.data.venues, query), start.place, (venue) => venue);
+  const venues = venueList(response.data.venues, query, start.place, sort, now);
   const shown = limit == null ? venues : venues.slice(0, limit);
   return {
     columns: VENUE_COLUMNS,
@@ -199,6 +206,11 @@ export const mapHeadless = {
   options: [
     { key: "layer", aliases: ["layers"], settingKey: "layers", description: "Layer id or group to list, such as vessels or energy.", type: "string" },
     { key: "query", shot: REPORT_FILTER, aliases: ["q", "search"], description: "Filter by name or any field.", type: "string" },
+    enumOption("sort", VENUE_COLUMN_IDS, {
+      shot: REPORT_SORT, description: "MAP venues column. Status lists closed venues first, soonest opening first.",
+      example: "venues --sort status",
+    }),
+    enumOption("order", ["asc", "desc"], { shot: REPORT_SORT, description: "Direction for --sort (default asc)." }),
     { key: "limit", shot: REPORT_ROWS, description: "Rows to return.", type: "integer", defaultValue: 100, minimum: 1, maximum: 500 },
   ],
   discovery: {
@@ -223,6 +235,9 @@ export const mapHeadless = {
     const request = contextGeoRequest(context);
     const catalog = await loadGeoCatalog(request, { signal: context.signal });
     const tokens = tokensFor(args, context.settings, catalog?.layers ?? []);
+    const columnId = VENUE_COLUMN_IDS.find((id) => id === args.options.sort) ?? null;
+    if (tokens.length && columnId) throw new Error("Use --sort with MAP venues.");
+    if (args.options.order && !columnId) throw new Error("Use --order with --sort on MAP venues.");
     const typedPlace = parseMapPreset(typeof args.argument === "string" ? args.argument : "", catalog?.layers)?.place
       ?? (typeof context.settings?.place === "string" ? context.settings.place : mapHomeArea(context.config));
     const start = await resolveMapPlace(typedPlace, {
@@ -231,7 +246,9 @@ export const mapHeadless = {
       venues: async () => (await context.apiClient.getCloudWorldVenues()).data?.venues ?? [],
     });
     const asked = typeof args.options.limit === "number" ? args.options.limit : undefined;
-    if (!tokens.length) return venueRows(context, query, start, asked);
+    if (!tokens.length) return venueRows(context, query, start, asked, {
+      columnId, direction: args.options.order === "desc" ? "desc" : "asc",
+    });
     const layers = resolveActiveLayers(tokens, catalog?.layers);
     const layer = layers[0];
     if (!layer) {

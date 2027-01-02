@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { CloudWorldVenuePayload } from "gloomberb/map";
+import { createDefaultConfig } from "gloomberb/types/config";
+import type { HeadlessPaneContext } from "gloomberb/types/plugin";
+import { mapHeadless } from "./headless";
 import { DEFAULT_VENUE_SORT, filterWorldVenues, venueRefreshDelay, type VenueSort } from "./model";
 import { venueList } from "./place";
 
@@ -79,4 +82,32 @@ describe("venue order", () => {
     expect(list({ columnId: "name", direction: "desc" })).toEqual(["A", "B"]);
     expect(list(DEFAULT_VENUE_SORT)).toEqual(["B", "A"]);
   });
+});
+
+test("MAP venues sorts matching rows before --limit and keeps the default without --sort", async () => {
+  const venues = [
+    venue("A", { country: "Canada", isOpen: true }),
+    venue("B", { country: "Canada", timeToOpenSeconds: 3600 }),
+    venue("C", { country: "Canada", timeToOpenSeconds: 60 }),
+    venue("D", { country: "Mexico", timeToOpenSeconds: 1 }),
+  ];
+  const context = {
+    config: createDefaultConfig(":memory:"),
+    signal: new AbortController().signal,
+    apiClient: {
+      geo: async () => ({ layers: [] }),
+      getCloudWorldVenues: async () => ({ data: { venues, checkedAt: Date.now() } }),
+    },
+  } as unknown as HeadlessPaneContext;
+  const report = async (options: Record<string, string>, argument = "venues") => {
+    const result = await mapHeadless.load({
+      argument, rawArgument: argument, symbols: [], options: { query: "Canada", limit: 1, ...options },
+    }, context);
+    return result.rows.map((row) => row.mic);
+  };
+  expect(await report({})).toEqual(["A"]);
+  expect(await report({ sort: "status" })).toEqual(["C"]);
+  expect(await report({ sort: "status", order: "desc" })).toEqual(["A"]);
+  await expect(report({ sort: "status" }, "ports")).rejects.toThrow("MAP venues");
+  await expect(report({ order: "desc" })).rejects.toThrow("--sort");
 });
